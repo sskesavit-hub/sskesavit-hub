@@ -28,7 +28,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PROFILE_USERNAME: ${{ github.repository_owner }}
+          WEATHER_LAT: "13.0827"
+          WEATHER_LON: "80.2707"
+          WEATHER_CITY: "Chennai"
+          TZ_OFFSET_MINUTES: "330"
           # Optional overrides:
+          # WEATHER_MODE: "rain-night" # clear-day | clear-night | cloudy-day | rain-night | storm-night | snow-day
           # PROFILE_NAME: "Your Name"
           # PROFILE_BIO: "Your custom tagline"
           # PROJECT_COUNT: "4"

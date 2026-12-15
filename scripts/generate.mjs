@@ -180,13 +180,14 @@ async function load() {
   let langs = Object.entries(langCount).sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, 12);
   if (!langs.length) langs = ['JavaScript', 'HTML', 'CSS'];
 
-  // recent commits -> monitor
+  // commits
   const commits = [];
-  for (const r of own.slice(0, 5)) {
+  for (const r of own.slice(0, 6)) {
     try {
-      const cs = await rest(`/repos/${r.full_name}/commits?author=${OWNER}&per_page=5`);
+      const cs = await rest(`/repos/${r.full_name}/commits?author=${OWNER}&per_page=4`);
       for (const c of cs) {
         commits.push({
+          repo: r.name,
           sha: c.sha.slice(0, 7),
           msg: c.commit.message.split('\n')[0],
           date: c.commit.author.date,
@@ -236,15 +237,63 @@ async function load() {
     }
   } catch { /* use sprite */ }
 
+  const weather = await loadWeather();
+
   return {
     user,
     name: process.env.PROFILE_NAME || user.name || user.login,
     bio: process.env.PROFILE_BIO || user.bio || '',
-    langs, commits: commits.slice(0, 10), map, commitTotal, prTotal, projects, avatar,
+    langs, commits: commits.slice(0, 10), map, commitTotal, prTotal, projects, avatar, weather,
     stars: own.reduce((s, r) => s + r.stargazers_count, 0),
     repoCount: user.public_repos,
     latestRepo: own[0]?.name,
   };
+}
+
+async function loadWeather() {
+  const lat = Number(process.env.WEATHER_LAT ?? 13.0827);
+  const lon = Number(process.env.WEATHER_LON ?? 80.2707);
+  const city = process.env.WEATHER_CITY || '';
+  const tzMin = Number(process.env.TZ_OFFSET_MINUTES ?? 330);
+  const localNow = new Date(Date.now() + tzMin * 60000);
+  const localHour = localNow.getUTCHours();
+  const forced = (process.env.WEATHER_MODE || '').trim().toLowerCase();
+
+  const mapWmo = (code, clouds, isDay, temp) => {
+    const thunder = [95, 96, 99].includes(code);
+    const rain = thunder || [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code);
+    const snow = [71, 73, 75, 77, 85, 86].includes(code);
+    const overcast = code === 3 || code === 45 || code === 48 || clouds >= 80;
+    const cloudy = overcast || code === 2 || clouds >= 40;
+    const condition = snow ? 'snow' : rain ? 'rain' : cloudy ? 'cloudy' : 'clear';
+    const label = snow ? 'Snow' : thunder ? 'Thunderstorm' : rain ? 'Rain' : overcast ? 'Overcast' : cloudy ? 'Cloudy' : 'Clear';
+    return { condition, overcast, thunder, isDay, temp, label, city, localHour, localMin: localNow.getUTCMinutes() };
+  };
+
+  if (forced) {
+    const [condPart, todPart] = forced.split('-');
+    const isDay = todPart ? todPart === 'day' : (localHour >= 6 && localHour < 18);
+    const thunder = condPart === 'storm';
+    const condition = thunder ? 'rain' : ['rain', 'snow', 'cloudy', 'overcast', 'clear'].includes(condPart) ? (condPart === 'overcast' ? 'cloudy' : condPart) : 'clear';
+    const overcast = condPart === 'overcast' || thunder;
+    const label = thunder ? 'Thunderstorm' : condition.charAt(0).toUpperCase() + condition.slice(1);
+    return { condition, overcast, thunder, isDay, temp: 28, label, city, localHour, localMin: localNow.getUTCMinutes() };
+  }
+
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,is_day,weather_code,cloud_cover`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) {
+      const j = await r.json();
+      const c = j.current;
+      if (c && typeof c.weather_code === 'number') {
+        return mapWmo(c.weather_code, Number(c.cloud_cover) || 0, c.is_day === 1, Math.round(Number(c.temperature_2m)));
+      }
+    }
+  } catch { /* fallback to local time */ }
+
+  const isDay = localHour >= 6 && localHour < 18;
+  return { condition: 'clear', overcast: false, thunder: false, isDay, temp: null, label: isDay ? 'Clear' : 'Clear Night', city, localHour, localMin: localNow.getUTCMinutes() };
 }
 
 function streaks(map) {
@@ -269,116 +318,234 @@ function streaks(map) {
 /* ------------------------------------------------------------------ */
 /* section: pixel room                                                 */
 /* ------------------------------------------------------------------ */
+const PIXEL_FONT = {
+  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
+  C: ['01110', '10001', '10000', '10000', '10000', '10001', '01110'],
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
+  G: ['01110', '10001', '10000', '10111', '10001', '10001', '01110'],
+  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+  I: ['01110', '00100', '00100', '00100', '00100', '00100', '01110'],
+  J: ['00111', '00010', '00010', '00010', '10010', '10010', '01100'],
+  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
+  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+  M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
+  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+  P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
+  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
+  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+  V: ['10001', '10001', '10001', '10001', '01010', '01010', '00100'],
+  W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
+  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
+  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
+  Z: ['11111', '00001', '00010', '00100', '01000', '10000', '11111'],
+  0: ['01110', '10011', '10101', '10101', '11001', '10001', '01110'],
+  1: ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  2: ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
+  3: ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  4: ['10010', '10010', '10010', '11111', '00010', '00010', '00010'],
+  5: ['11111', '10000', '10000', '11110', '00001', '00001', '11110'],
+  6: ['01110', '10000', '10000', '11110', '10001', '10001', '01110'],
+  7: ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  8: ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  9: ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
+  '-': ['00000', '00000', '00000', '11111', '00000', '00000', '00000'],
+  '.': ['00000', '00000', '00000', '00000', '00000', '01100', '01100'],
+  ' ': ['000', '000', '000', '000', '000', '000', '000'],
+};
+
+function pixelText(str, startX, startY, fill) {
+  let out = '';
+  let x = startX;
+  for (const ch of str) {
+    const g = PIXEL_FONT[ch] || PIXEL_FONT[' '];
+    const w = g[0].length;
+    for (let r = 0; r < g.length; r++) {
+      let c = 0;
+      while (c < w) {
+        if (g[r][c] === '1') {
+          let run = 1;
+          while (c + run < w && g[r][c + run] === '1') run++;
+          out += `<rect x="${x + c}" y="${startY + r}" width="${run}" height="1" fill="${fill}"/>`;
+          c += run;
+        } else c++;
+      }
+    }
+    x += w + 1;
+  }
+  return out;
+}
+
+function pixelTextWidth(str) {
+  let total = 0;
+  for (let i = 0; i < str.length; i++) {
+    const g = PIXEL_FONT[str[i]] || PIXEL_FONT[' '];
+    total += g[0].length + (i < str.length - 1 ? 1 : 0);
+  }
+  return total;
+}
+
 function roomSvg(d) {
-  const W = 800, H = 450;
+  const W = 880, H = 448;
   const r = rng(OWNER);
+  const wx = d.weather || { condition: 'clear', overcast: false, thunder: false, isDay: true, temp: null, label: 'Clear', localHour: 12, localMin: 0 };
+  const safeId = OWNER.replace(/[^a-zA-Z0-9_-]/g, '');
+
+  const style = `<style>.cloud{animation:drift linear infinite}@keyframes drift{from{transform:translateX(-14px)}to{transform:translateX(48px)}}.scroll{animation:scroll 14s linear infinite}@keyframes scroll{to{transform:translateY(var(--h))}}.flicker{animation:fl 3.2s ease-in-out infinite}@keyframes fl{50%{opacity:.11}}.tw{animation:tw 2.4s ease-in-out infinite}@keyframes tw{50%{opacity:.2}}.rain{animation:rain 1.2s linear infinite}@keyframes rain{to{transform:translateY(36px)}}.snow{animation:snow 4s linear infinite}@keyframes snow{to{transform:translate(4px,37px)}}.flash{animation:flash 7s ease-in-out infinite}@keyframes flash{0%,92%,96%,100%{opacity:0}93%,95%{opacity:.32}}.steam{animation:steam 2.4s ease-out infinite}@keyframes steam{from{transform:translateY(0);opacity:.6}to{transform:translateY(-6px);opacity:0}}.sway{transform-origin:42px 78px;animation:sway 5s ease-in-out infinite}@keyframes sway{50%{transform:rotate(2deg)}}.breathe{transform-origin:184px 90px;animation:br 3.6s ease-in-out infinite}@keyframes br{50%{transform:scaleY(1.06)}}.tail{transform-origin:176px 87px;animation:tail 2.8s ease-in-out infinite}@keyframes tail{50%{transform:rotate(-14deg)}}.zzz{animation:zzz 3s ease-out infinite}@keyframes zzz{from{transform:translate(0,0);opacity:0}30%{opacity:1}to{transform:translate(4px,-8px);opacity:0}}@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>`;
+
   let s = '';
 
-  // wall + floor
-  s += `<rect width="${W}" height="${H}" fill="#1b2135"/>`;
-  for (let x = 0; x < W; x += 24) s += `<rect x="${x}" y="0" width="12" height="330" fill="#1f2640"/>`;
-  s += `<rect y="340" width="${W}" height="110" fill="#5b3a27"/>`;
-  for (let y = 340; y < H; y += 22) s += `<rect y="${y}" width="${W}" height="3" fill="#47301f"/>`;
-  s += `<rect y="330" width="${W}" height="10" fill="#2c1d13"/>`;
+  // wall + paneling + baseboard + wood plank floor
+  s += `<rect x="0" y="0" width="220" height="90" fill="#1c2130"/>`;
+  for (let x = 0; x < 220; x += 16) s += `<rect x="${x}" y="0" width="8" height="90" fill="#232a3b" opacity=".35"/>`;
+  s += `<rect x="0" y="88" width="220" height="2" fill="#563a27"/><rect x="0" y="90" width="220" height="22" fill="#3a2c24"/>`;
+  for (let row = 0; row < 3; row++) {
+    const py = 95 + row * 6;
+    for (let px = -2 - row * 4; px < 220; px += 46) s += `<rect x="${px}" y="${py}" width="44" height="1" fill="#33261f"/>`;
+  }
 
-  // window
-  s += `<rect x="48" y="58" width="164" height="124" fill="#2a2f48"/>
-<rect x="56" y="66" width="148" height="108" fill="#6cb8f5"/>
-<rect x="156" y="80" width="12" height="24" fill="#ffd23f"/><rect x="150" y="86" width="24" height="12" fill="#ffd23f"/><rect x="153" y="83" width="18" height="18" fill="#ffd23f"/>
-<rect x="70" y="84" width="30" height="8" fill="#fff"/><rect x="62" y="90" width="40" height="8" fill="#fff"/>
-<rect x="126" y="66" width="8" height="108" fill="#2a2f48"/><rect x="56" y="116" width="148" height="8" fill="#2a2f48"/>
-<rect x="40" y="182" width="180" height="10" fill="#4a3a2c"/>`;
+  // dynamic weather window (10,14 -> 58,52)
+  const skyBg = wx.isDay
+    ? (wx.condition === 'rain' ? '#364b68' : wx.condition === 'snow' ? '#7ea2c2' : wx.overcast ? '#5e7694' : wx.condition === 'cloudy' ? '#6fb2eb' : '#7cc4ff')
+    : (wx.condition === 'rain' ? '#0d131d' : '#101722');
+  const weatherTitle = `${wx.city ? `${wx.city} · ` : ''}${wx.temp != null ? `${wx.temp}°C · ` : ''}${wx.label}${wx.isDay ? '' : ' (Night)'}`;
 
-  // plant
-  s += `<rect x="107" y="240" width="5" height="48" fill="#2f7d3a"/>
-<rect x="84" y="250" width="24" height="10" fill="#3fa34d"/><rect x="112" y="238" width="28" height="10" fill="#3fa34d"/>
-<rect x="90" y="266" width="18" height="8" fill="#2f7d3a"/><rect x="112" y="262" width="26" height="8" fill="#2f7d3a"/>
-<rect x="98" y="226" width="14" height="14" fill="#3fa34d"/>
-<rect x="84" y="286" width="56" height="8" fill="#c0653f"/><rect x="88" y="294" width="48" height="36" fill="#a8553a"/>`;
+  let sky = '';
+  if (!wx.isDay) {
+    [[16, 20, '0.0'], [40, 18, '0.6'], [50, 28, '1.2'], [28, 32, '1.8'], [20, 40, '2.4'], [46, 42, '3.0']].forEach(([sx, sy, del]) => {
+      sky += `<rect x="${sx}" y="${sy}" width="1" height="1" fill="#ffffff" class="tw" style="animation-delay:${del}s"/>`;
+    });
+    sky += `<rect x="44" y="20" width="6" height="6" fill="#f5f0d8"/><rect x="46" y="20" width="4" height="4" fill="${skyBg}"/>`;
+  } else if (!wx.overcast && wx.condition !== 'rain' && wx.condition !== 'snow') {
+    sky += `<rect x="44" y="19" width="8" height="8" fill="#ffd84d"/><rect x="43" y="21" width="10" height="4" fill="#ffd84d"/>`;
+  }
 
-  // name sign
-  const nm = truncate(d.name.toUpperCase(), 16);
-  const fs = nm.length > 12 ? 15 : nm.length > 9 ? 18 : 22;
-  s += `<rect x="338" y="0" width="2" height="26" fill="#8a8f9e"/><rect x="460" y="0" width="2" height="26" fill="#8a8f9e"/>
-<rect x="296" y="24" width="208" height="42" fill="#f3efe2" stroke="#3a3a3a" stroke-width="3"/>
-<text x="400" y="52" text-anchor="middle" font-size="${fs}" font-weight="700" letter-spacing="3" fill="#222">${esc(nm)}</text>`;
+  // animated drifting clouds
+  const cloudFill = wx.isDay ? (wx.condition === 'rain' ? '#9aa8ba' : wx.overcast ? '#cfd8e3' : '#ffffff') : '#5b6577';
+  const clouds = (wx.condition === 'cloudy' || wx.condition === 'rain' || wx.condition === 'snow')
+    ? [[20, 22, 0], [29, 31, 7], [38, 40, 14]]
+    : [[20, 22, 0]];
+  for (const [cy, dur, del] of clouds) {
+    sky += `<g class="cloud" style="animation-duration:${dur}s;animation-delay:-${del}s"><rect x="12" y="${cy}" width="12" height="3" fill="${cloudFill}"/><rect x="14" y="${cy - 2}" width="7" height="2" fill="${cloudFill}"/></g>`;
+  }
 
-  // clock
-  const now = new Date();
-  const mdeg = now.getUTCMinutes() * 6;
-  const hdeg = (now.getUTCHours() % 12) * 30 + now.getUTCMinutes() / 2;
-  s += `<circle cx="690" cy="48" r="24" fill="#f3efe2" stroke="#3a3a3a" stroke-width="4"/>
-<rect x="689" y="27" width="2" height="5" fill="#333"/><rect x="689" y="64" width="2" height="5" fill="#333"/>
-<rect x="669" y="47" width="5" height="2" fill="#333"/><rect x="706" y="47" width="5" height="2" fill="#333"/>
-<line x1="690" y1="48" x2="690" y2="38" stroke="#222" stroke-width="3" transform="rotate(${hdeg.toFixed(1)} 690 48)"/>
-<line x1="690" y1="48" x2="690" y2="32" stroke="#222" stroke-width="2" transform="rotate(${mdeg} 690 48)"/>
-<line x1="690" y1="52" x2="690" y2="30" stroke="#d33" stroke-width="1">
-<animateTransform attributeName="transform" type="rotate" from="0 690 48" to="360 690 48" dur="60s" repeatCount="indefinite"/></line>`;
+  // animated rain or snow particles
+  if (wx.condition === 'rain') {
+    const drops = [
+      [10, '0.00'], [17, '0.23'], [24, '0.46'], [31, '0.69'], [38, '0.92'], [45, '1.15'], [52, '0.18'],
+      [11, '0.41'], [18, '0.64'], [25, '0.87'], [32, '1.10'], [39, '0.13'], [46, '0.36'], [53, '0.59'],
+    ];
+    for (const [rx, del] of drops) {
+      sky += `<rect x="${rx}" y="14" width="1" height="3" fill="#a5c8ff" class="rain" style="animation-delay:-${del}s"/>`;
+    }
+    if (wx.thunder) sky += `<rect x="10" y="14" width="48" height="38" fill="#e0f2fe" opacity="0" class="flash"/>`;
+  } else if (wx.condition === 'snow') {
+    const flakes = [
+      [12, '0.0'], [20, '0.7'], [28, '1.4'], [36, '2.1'], [44, '2.8'], [52, '3.5'],
+      [15, '0.4'], [23, '1.1'], [31, '1.8'], [39, '2.5'], [47, '3.2'], [55, '3.9'],
+    ];
+    for (const [fx, del] of flakes) {
+      sky += `<rect x="${fx}" y="14" width="1.5" height="1.5" fill="#ffffff" class="snow" style="animation-delay:-${del}s"/>`;
+    }
+  }
 
-  // shelves + one book per language
-  const shelves = [150, 235];
-  for (const y of shelves) s += `<rect x="585" y="${y}" width="200" height="8" fill="#7a4a2a"/><rect x="585" y="${y + 8}" width="200" height="3" fill="#4c2d19"/>`;
-  d.langs.forEach((lang, i) => {
+  s += `<g><title>${esc(weatherTitle)}</title><rect x="8" y="12" width="52" height="42" fill="#11151d"/><rect x="10" y="14" width="48" height="38" fill="${skyBg}"/><g clip-path="url(#sky-${safeId})">${sky}</g><rect x="33" y="14" width="2" height="38" fill="#11151d"/><rect x="10" y="32" width="48" height="2" fill="#11151d"/><rect x="6" y="54" width="56" height="3" fill="#6b4a32"/></g>`;
+
+  // framed pixel-bitmap name plaque centered at x=107.5
+  const nm = truncate(d.name.toUpperCase(), 13).replace(/[^A-Z0-9 .-]/g, ' ').trim() || OWNER.toUpperCase().slice(0, 12);
+  const tw = pixelTextWidth(nm);
+  const plaqueInnerW = Math.max(46, tw + 8);
+  const plaqueX = Math.round(107.5 - (plaqueInnerW + 2) / 2);
+  s += `<rect x="${plaqueX}" y="10" width="${plaqueInnerW + 2}" height="13" fill="#11151d"/><rect x="${plaqueX + 1}" y="11" width="${plaqueInnerW}" height="11" fill="#f4e9d4"/>`;
+  s += `<g shape-rendering="crispEdges">${pixelText(nm, Math.round(107.5 - tw / 2), 13, '#2b2118')}</g>`;
+
+  // wall clock (local time via TZ_OFFSET_MINUTES)
+  const mdeg = (wx.localMin || 0) * 6;
+  const hdeg = ((wx.localHour || 0) % 12) * 30 + (wx.localMin || 0) / 2;
+  const hx = (192 + 3.5 * Math.sin((hdeg * Math.PI) / 180)).toFixed(2);
+  const hy = (16 - 3.5 * Math.cos((hdeg * Math.PI) / 180)).toFixed(2);
+  const mx = (192 + 5.5 * Math.sin((mdeg * Math.PI) / 180)).toFixed(2);
+  const my = (16 - 5.5 * Math.cos((mdeg * Math.PI) / 180)).toFixed(2);
+  s += `<circle cx="192" cy="16" r="7" fill="#f4e9d4"/><circle cx="192" cy="16" r="7" fill="none" stroke="#11151d" stroke-width="1.2"/>
+<line x1="192" y1="16" x2="${hx}" y2="${hy}" stroke="#2b2118" stroke-width="1"/><line x1="192" y1="16" x2="${mx}" y2="${my}" stroke="#2b2118" stroke-width=".7"/>`;
+
+  // shelves + one book per language + accent items
+  s += `<rect x="170" y="44" width="44" height="2" fill="#6b4a32"/><rect x="170" y="46" width="44" height="1" fill="#563a27"/>
+<rect x="170" y="62" width="44" height="2" fill="#6b4a32"/><rect x="170" y="64" width="44" height="1" fill="#563a27"/>`;
+  const bx = [0, 0];
+  d.langs.slice(0, 10).forEach((lang, i) => {
     const shelf = i < 6 ? 0 : 1;
-    const idx = i < 6 ? i : i - 6;
-    const w = 12 + Math.floor(r() * 8), h = 30 + Math.floor(r() * 24);
-    // position by accumulating widths deterministically
-    d._bx = d._bx || [0, 0];
-    const x = 594 + d._bx[shelf];
-    d._bx[shelf] += w + 3;
-    if (x + w > 780) return;
-    const y = shelves[shelf] - h, c = langColor(lang);
-    s += `<g><title>${esc(lang)}</title><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>
-<rect x="${x}" y="${y + 6}" width="${w}" height="3" fill="#fff" opacity=".35"/>
-<rect x="${x}" y="${y + h - 9}" width="${w}" height="3" fill="#fff" opacity=".35"/>
-<rect x="${x + w - 3}" y="${y}" width="3" height="${h}" fill="#000" opacity=".25"/></g>`;
-    void idx;
+    const bw = 2 + Math.floor(r() * 5);
+    const bh = 9 + Math.floor(r() * 4);
+    const x = 171 + bx[shelf];
+    bx[shelf] += bw + 1;
+    const maxRight = shelf === 1 ? 198 : 213;
+    if (x + bw > maxRight) return;
+    const y = (shelf === 0 ? 44 : 62) - bh;
+    const c = langColor(lang);
+    s += `<g><title>${esc(lang)}</title><rect x="${x}" y="${y}" width="${bw}" height="${bh}" fill="${c}"/><rect x="${x}" y="${y + 2}" width="${bw}" height="1" fill="#000" opacity=".28"/></g>`;
   });
+  for (let t = 0; t < 3; t++) {
+    const tx = 200 + t * 5;
+    s += `<rect x="${tx}" y="56" width="4" height="3" fill="#e3b341"/><rect x="${tx + 1}" y="59" width="2" height="2" fill="#e3b341"/><rect x="${tx}" y="61" width="4" height="1" fill="#9e6a03"/>`;
+  }
 
-  // chair (behind desk)
-  s += `<rect x="345" y="222" width="80" height="64" fill="#2b3040"/><rect x="335" y="286" width="100" height="14" fill="#343a4d"/>
-<rect x="380" y="300" width="10" height="30" fill="#1c202b"/><rect x="350" y="326" width="70" height="6" fill="#1c202b"/>
-<rect x="346" y="332" width="8" height="6" fill="#111"/><rect x="381" y="332" width="8" height="6" fill="#111"/><rect x="416" y="332" width="8" height="6" fill="#111"/>`;
+  // desk + monitor
+  s += `<rect x="66" y="66" width="92" height="4" fill="#6b4a32"/><rect x="66" y="70" width="92" height="2" fill="#563a27"/>
+<rect x="70" y="72" width="3" height="18" fill="#563a27"/><rect x="151" y="72" width="3" height="18" fill="#563a27"/>
+<rect x="82" y="28" width="60" height="36" fill="#3b4252"/><rect x="84" y="30" width="56" height="32" fill="#0b1220"/>
+<rect x="109" y="64" width="6" height="3" fill="#3b4252"/><rect x="104" y="66" width="16" height="1" fill="#3b4252"/>`;
 
-  // desk
-  s += `<rect x="225" y="262" width="10" height="68" fill="#6e4528"/><rect x="555" y="262" width="10" height="68" fill="#6e4528"/>
-<rect x="215" y="262" width="360" height="12" fill="#8a5a35"/><rect x="215" y="272" width="360" height="3" fill="#5c3a22"/>`;
-
-  // monitor
-  s += `<rect x="400" y="250" width="20" height="12" fill="#1a1e29"/><rect x="380" y="257" width="60" height="5" fill="#1a1e29"/>
-<rect x="290" y="120" width="240" height="132" fill="#232837" stroke="#0f1219" stroke-width="3"/>
-<rect x="299" y="129" width="222" height="114" fill="#0b1f1c"/>
-<text x="306" y="143" font-size="9.5" fill="#4fd1a1">$ git log --oneline</text>
-<rect x="422" y="135" width="6" height="9" fill="#4fd1a1"><animate attributeName="opacity" values="1;0;1" dur="1s" repeatCount="indefinite"/></rect>`;
   const lines = d.commits.length
-    ? d.commits.map((c) => `${c.sha} ${truncate(c.msg, 27)}`)
-    : ['no commits yet', 'go write some code!'];
-  const n = lines.length;
-  const LH = 14;
-  const list = [...lines, ...lines];
-  s += `<g clip-path="url(#scr)"><g font-size="9.5" fill="#7dffb2">`;
-  list.forEach((l, i) => { s += `<text x="306" y="${166 + i * LH}">${esc(l)}</text>`; });
-  s += `<animateTransform attributeName="transform" type="translate" from="0 0" to="0 -${n * LH}" dur="${Math.max(6, n * 2.2)}s" repeatCount="indefinite"/></g></g>`;
+    ? d.commits.map((c) => `${truncate(c.repo || c.sha, 12)}: ${truncate(c.msg, 22)}`)
+    : ['no recent commits', 'go write some code!'];
+  const headerPlus = ['$ git log --oneline', ...lines];
+  const fullScroll = [...headerPlus, ...headerPlus];
+  const LH = 4.2;
+  const scrollDist = (headerPlus.length * LH).toFixed(1);
+  let scr = `<g class="scroll" style="--h:-${scrollDist}px">`;
+  fullScroll.forEach((l, i) => {
+    const isCmd = l.startsWith('$');
+    scr += `<text x="86" y="${(35 + i * LH).toFixed(1)}" font-family="ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace" font-size="2.6" fill="${isCmd ? '#c9d1d9' : '#7ee787'}">${esc(truncate(l, 34))}</text>`;
+  });
+  scr += `</g><rect x="84" y="30" width="56" height="32" fill="#1f6feb" opacity=".06" class="flicker"/>`;
+  s += `<g clip-path="url(#scr-${safeId})">${scr}</g>`;
 
-  // desk items
-  s += `<rect x="330" y="256" width="100" height="6" fill="#cfd3dc"/><rect x="450" y="258" width="12" height="4" fill="#cfd3dc"/>
-<rect x="540" y="244" width="18" height="18" fill="#f3efe2"/><rect x="558" y="248" width="5" height="9" fill="none" stroke="#f3efe2" stroke-width="2"/>
-<rect x="545" y="232" width="2" height="8" fill="#fff" opacity=".5"><animate attributeName="opacity" values=".6;0;.6" dur="2s" repeatCount="indefinite"/></rect>
-<rect x="551" y="228" width="2" height="8" fill="#fff" opacity=".5"><animate attributeName="opacity" values="0;.6;0" dur="2s" repeatCount="indefinite"/></rect>
-<rect x="236" y="256" width="26" height="6" fill="#4a4f60"/><line x1="249" y1="256" x2="260" y2="214" stroke="#4a4f60" stroke-width="3"/><polygon points="248,208 276,214 262,224" fill="#e8c85a"/>`;
+  // keyboard + coffee mug with animated steam + desk lamp with flickering light cone
+  s += `<rect x="96" y="63" width="32" height="3" fill="#3b4252"/><rect x="97" y="63" width="30" height="1" fill="#626875"/>
+<rect x="138" y="58" width="6" height="8" fill="#d9d2c3"/><rect x="144" y="60" width="2" height="3" fill="#d9d2c3"/>
+<rect x="139" y="54" width="1" height="3" fill="#c9d1d9" class="steam" style="animation-delay:0.0s" opacity=".6"/>
+<rect x="141" y="54" width="1" height="3" fill="#c9d1d9" class="steam" style="animation-delay:0.5s" opacity=".6"/>
+<rect x="143" y="54" width="1" height="3" fill="#c9d1d9" class="steam" style="animation-delay:1.0s" opacity=".6"/>
+<rect x="74" y="38" width="2" height="28" fill="#3b4252"/><rect x="70" y="34" width="12" height="5" fill="#f2cc60"/>
+<polygon points="70,39 82,39 92,66 62,66" fill="#f2cc60" opacity=".07" class="flicker"/>`;
 
-  // cat
-  s += `<rect x="610" y="318" width="48" height="22" fill="#e8943a"/><rect x="654" y="310" width="22" height="20" fill="#e8943a"/>
-<rect x="654" y="304" width="6" height="7" fill="#e8943a"/><rect x="670" y="304" width="6" height="7" fill="#e8943a"/>
-<rect x="598" y="322" width="12" height="6" fill="#e8943a"/><rect x="594" y="312" width="6" height="12" fill="#c9762a"/>
-<rect x="622" y="318" width="6" height="22" fill="#c9762a"/><rect x="636" y="318" width="6" height="22" fill="#c9762a"/>
-<rect x="660" y="316" width="3" height="3" fill="#222"/><rect x="668" y="316" width="3" height="3" fill="#222"/>`;
+  // potted swaying plant
+  s += `<rect x="36" y="78" width="12" height="12" fill="#9a5b3a"/><rect x="35" y="78" width="14" height="2" fill="#7b492e"/>
+<rect x="41" y="62" width="2" height="16" fill="#2ea043" class="sway"/><rect x="36" y="66" width="6" height="3" fill="#2ea043" class="sway"/>
+<rect x="43" y="64" width="7" height="3" fill="#2ea043" class="sway"/><rect x="34" y="71" width="7" height="3" fill="#2ea043" class="sway"/>
+<rect x="44" y="70" width="6" height="3" fill="#2ea043" class="sway"/>`;
 
-  s += `<text x="780" y="438" text-anchor="end" font-size="10" fill="#fff" opacity=".35">@${esc(OWNER)}</text>`;
+  // chair
+  s += `<rect x="110" y="74" width="18" height="3" fill="#30363d"/><rect x="124" y="60" width="3" height="16" fill="#30363d"/><rect x="117" y="77" width="3" height="13" fill="#30363d"/>`;
 
-  const defs = `<clipPath id="card"><rect width="${W}" height="${H}" rx="14"/></clipPath>
-<clipPath id="scr"><rect x="299" y="150" width="222" height="93"/></clipPath>`;
-  return svg(W, H, `<g clip-path="url(#card)" shape-rendering="crispEdges">${s}</g>`, defs);
+  // sleeping cat with breathe, tail, and zzz animations
+  s += `<g class="breathe"><rect x="176" y="84" width="16" height="6" fill="#e8a65d"/><rect x="188" y="81" width="6" height="5" fill="#e8a65d"/>
+<rect x="188" y="80" width="2" height="2" fill="#c47f3a"/><rect x="192" y="80" width="2" height="2" fill="#c47f3a"/><rect x="178" y="86" width="10" height="1" fill="#c47f3a"/></g>
+<g class="tail"><rect x="170" y="86" width="7" height="2" fill="#c47f3a"/></g>
+<g class="zzz"><g shape-rendering="crispEdges"><rect x="196" y="72" width="4" height="0.8" fill="#9198a1"/><rect x="199.2" y="72.8" width="0.8" height="0.8" fill="#9198a1"/><rect x="198.4" y="73.6" width="0.8" height="0.8" fill="#9198a1"/><rect x="197.6" y="74.4" width="0.8" height="0.8" fill="#9198a1"/><rect x="196.8" y="75.2" width="0.8" height="0.8" fill="#9198a1"/><rect x="196" y="76" width="0.8" height="0.8" fill="#9198a1"/><rect x="196" y="76.8" width="4" height="0.8" fill="#9198a1"/></g></g>`;
+
+  const defs = `<clipPath id="room-${safeId}"><rect width="${W}" height="${H}" rx="12"/></clipPath>
+<clipPath id="sky-${safeId}"><rect x="10" y="14" width="48" height="38"/></clipPath>
+<clipPath id="scr-${safeId}"><rect x="84" y="30" width="56" height="32"/></clipPath>`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(d.name)}'s pixel studio">${style}<defs>${defs}</defs><g clip-path="url(#room-${safeId})"><g transform="scale(4)" shape-rendering="crispEdges">${s}</g></g><text x="866" y="438" text-anchor="end" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',sans-serif" font-size="10" font-weight="600" fill="#ffffff" fill-opacity=".42">@${esc(OWNER)}</text></svg>\n`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -465,9 +632,8 @@ function activitySvg(d, st) {
     const col = Math.floor(i / 7);
     const lvl = x.count === 0 ? 0 : Math.max(1, Math.ceil((x.count / max) * 4));
     const cx = 32 + col * (CELL + GAP), cy = 56 + x.dow * (CELL + GAP);
-    s += `<rect x="${cx}" y="${cy}" width="${CELL}" height="${CELL}" rx="2" fill="${palette[lvl]}"><title>${x.date}: ${x.count}</title>${
-      i === days.length - 1 ? '<animate attributeName="opacity" values="1;.35;1" dur="1.8s" repeatCount="indefinite"/>' : ''
-    }</rect>`;
+    s += `<rect x="${cx}" y="${cy}" width="${CELL}" height="${CELL}" rx="2" fill="${palette[lvl]}"><title>${x.date}: ${x.count}</title>${i === days.length - 1 ? '<animate attributeName="opacity" values="1;.35;1" dur="1.8s" repeatCount="indefinite"/>' : ''
+      }</rect>`;
   });
   const mx = 540;
   [
@@ -493,7 +659,7 @@ ${img('room', `${d.name}'s pixel studio`)}
 
 </div>
 
-<sub>The monitor scrolls my latest commits; the shelf holds a book for each language I write.</sub>
+<sub>The monitor scrolls my latest commits; the shelf holds a book for each language I write; the window reflects live weather &amp; time.</sub>
 
 <a href="https://github.com/${OWNER}">GitHub</a>
 
