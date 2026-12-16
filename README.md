@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/room.svg?v=2026121509" width="100%" alt="KESEVAN S's pixel studio" />
+<img src="./assets/room.svg?v=202612160326" width="100%" alt="KESEVAN S's pixel studio" />
 
 </div>
 
@@ -8,14 +8,24 @@
 
 <a href="https://github.com/sskesavit-hub">GitHub</a>
 
-<img src="./assets/about.svg?v=2026121509" width="100%" alt="About KESEVAN S" />
+<img src="./assets/about.svg?v=202612160326" width="100%" alt="About KESEVAN S" />
 
-<img src="./assets/stats.svg?v=2026121509" width="100%" alt="GitHub stats" />
+<img src="./assets/stats.svg?v=202612160326" width="100%" alt="GitHub stats" />
 
 <a href="https://github.com/sskesavit-hub?tab=repositories">
-<img src="./assets/projects.svg?v=2026121509" width="100%" alt="Projects" />
+<img src="./assets/projects.svg?v=202612160326" width="100%" alt="Projects" />
 </a>
 
-<img src="./assets/activity.svg?v=2026121509" width="100%" alt="Contribution activity" />
+<img src="./assets/activity.svg?v=202612160326" width="100%" alt="Contribution activity" />
 
-<sub>Pixel Studio · auto-generated from live GitHub data · refreshed every 6 hours</sub>
+<sub>Pixel Studio · auto-generated from live GitHub data · refreshed hourly</sub>
+
+<!-- profile-config (edit any value below and save README.md to update graphics automatically)
+name: KESEVAN S
+bio: Building Windows, Flutter, and developer automation tools.
+city: Chennai
+lat: 13.0827
+lon: 80.2707
+tz: 330
+projects: 4
+-->

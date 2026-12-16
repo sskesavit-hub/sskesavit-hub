@@ -4,7 +4,7 @@
 // Username is taken from (in order): PROFILE_USERNAME, GITHUB_REPOSITORY_OWNER, argv[2].
 // Optional env: PROFILE_NAME, PROFILE_BIO, PROJECT_COUNT (default 4), GITHUB_TOKEN.
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const OWNER =
   process.env.PROFILE_USERNAME || process.env.GITHUB_REPOSITORY_OWNER || process.argv[2];
@@ -13,7 +13,25 @@ if (!OWNER) {
   process.exit(1);
 }
 const TOKEN = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
-const PROJECT_COUNT = Math.min(6, Math.max(2, Number(process.env.PROJECT_COUNT) || 4));
+
+async function readReadmeConfig() {
+  try {
+    const text = await readFile('README.md', 'utf8');
+    const m = text.match(/<!--\s*profile-config\s*([\s\S]*?)-->/i);
+    if (!m) return {};
+    const cfg = {};
+    for (const line of m[1].split(/\r?\n/)) {
+      const kv = line.match(/^\s*([a-zA-Z_]+)\s*:\s*(.*?)\s*$/);
+      if (kv && kv[2]) cfg[kv[1].toLowerCase()] = kv[2].replace(/^["']|["']$/g, '');
+    }
+    return cfg;
+  } catch {
+    return {};
+  }
+}
+
+const CFG = await readReadmeConfig();
+const PROJECT_COUNT = Math.min(6, Math.max(2, Number(CFG.projects ?? process.env.PROJECT_COUNT) || 4));
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -241,8 +259,8 @@ async function load() {
 
   return {
     user,
-    name: process.env.PROFILE_NAME || user.name || user.login,
-    bio: process.env.PROFILE_BIO || user.bio || '',
+    name: CFG.name || process.env.PROFILE_NAME || user.name || user.login,
+    bio: CFG.bio || process.env.PROFILE_BIO || user.bio || '',
     langs, commits: commits.slice(0, 10), map, commitTotal, prTotal, projects, avatar, weather,
     stars: own.reduce((s, r) => s + r.stargazers_count, 0),
     repoCount: user.public_repos,
@@ -251,13 +269,13 @@ async function load() {
 }
 
 async function loadWeather() {
-  const lat = Number(process.env.WEATHER_LAT ?? 13.0827);
-  const lon = Number(process.env.WEATHER_LON ?? 80.2707);
-  const city = process.env.WEATHER_CITY || '';
-  const tzMin = Number(process.env.TZ_OFFSET_MINUTES ?? 330);
+  const lat = Number(CFG.lat ?? process.env.WEATHER_LAT ?? 13.0827);
+  const lon = Number(CFG.lon ?? process.env.WEATHER_LON ?? 80.2707);
+  const city = CFG.city ?? process.env.WEATHER_CITY ?? '';
+  const tzMin = Number(CFG.tz ?? process.env.TZ_OFFSET_MINUTES ?? 330);
   const localNow = new Date(Date.now() + tzMin * 60000);
   const localHour = localNow.getUTCHours();
-  const forced = (process.env.WEATHER_MODE || '').trim().toLowerCase();
+  const forced = (CFG.weather || process.env.WEATHER_MODE || '').trim().toLowerCase();
 
   const mapWmo = (code, clouds, isDay, temp) => {
     const thunder = [95, 96, 99].includes(code);
@@ -650,8 +668,19 @@ function activitySvg(d, st) {
 /* ------------------------------------------------------------------ */
 /* README                                                              */
 /* ------------------------------------------------------------------ */
-function readme(d) {
-  const v = new Date().toISOString().slice(0, 13).replace(/\D/g, '');
+function defaultConfigBlock(d) {
+  return `<!-- profile-config (edit any value below and save README.md to update graphics automatically)
+name: ${d.name}
+bio: ${d.bio || `${d.langs[0]} developer.`}
+city: ${d.weather.city || 'Chennai'}
+lat: ${CFG.lat ?? process.env.WEATHER_LAT ?? 13.0827}
+lon: ${CFG.lon ?? process.env.WEATHER_LON ?? 80.2707}
+tz: ${CFG.tz ?? process.env.TZ_OFFSET_MINUTES ?? 330}
+projects: ${PROJECT_COUNT}
+-->`;
+}
+
+function readmeTemplate(d, v) {
   const img = (n, alt) => `<img src="./assets/${n}.svg?v=${v}" width="100%" alt="${esc(alt)}" />`;
   return `<div align="center">
 
@@ -673,8 +702,29 @@ ${img('projects', 'Projects')}
 
 ${img('activity', 'Contribution activity')}
 
-<sub>Pixel Studio · auto-generated from live GitHub data · refreshed every 6 hours</sub>
+<sub>Pixel Studio · auto-generated from live GitHub data · refreshed hourly</sub>
+
+${defaultConfigBlock(d)}
 `;
+}
+
+async function syncReadme(d) {
+  const v = new Date().toISOString().slice(0, 16).replace(/\D/g, '');
+  let existing = '';
+  try { existing = await readFile('README.md', 'utf8'); } catch {}
+
+  if (!existing || !existing.includes('./assets/')) {
+    return readmeTemplate(d, v);
+  }
+
+  let updated = existing.replace(
+    /(\.\/assets\/(?:room|about|stats|projects|activity)\.svg)(?:\?v=[0-9]+)?/g,
+    `$1?v=${v}`,
+  );
+  if (!/<!--\s*profile-config/i.test(updated)) {
+    updated = `${updated.trimEnd()}\n\n${defaultConfigBlock(d)}\n`;
+  }
+  return updated;
 }
 
 /* ------------------------------------------------------------------ */
@@ -688,5 +738,5 @@ await writeFile('assets/about.svg', aboutSvg(data));
 await writeFile('assets/stats.svg', statsSvg(data, st));
 await writeFile('assets/projects.svg', projectsSvg(data));
 await writeFile('assets/activity.svg', activitySvg(data, st));
-await writeFile('README.md', readme(data));
+await writeFile('README.md', await syncReadme(data));
 console.log(`Generated profile for @${OWNER}: ${data.langs.length} languages, ${data.commits.length} commits, ${data.projects.length} projects.`);
