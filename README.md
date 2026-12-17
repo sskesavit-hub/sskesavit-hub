@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/room.svg?v=202612171053" width="100%" alt="KESEVAN S's pixel studio" />
+<img src="./assets/room.svg?v=202612171710" width="100%" alt="KESEVAN S's pixel studio" />
 
 </div>
 
@@ -8,15 +8,15 @@
 
 <a href="https://github.com/sskesavit-hub">GitHub</a>
 
-<img src="./assets/about.svg?v=202612171053" width="100%" alt="About KESEVAN S" />
+<img src="./assets/about.svg?v=202612171710" width="100%" alt="About KESEVAN S" />
 
-<img src="./assets/stats.svg?v=202612171053" width="100%" alt="GitHub stats" />
+<img src="./assets/stats.svg?v=202612171710" width="100%" alt="GitHub stats" />
 
 <a href="https://github.com/sskesavit-hub?tab=repositories">
-<img src="./assets/projects.svg?v=202612171053" width="100%" alt="Projects" />
+<img src="./assets/projects.svg?v=202612171710" width="100%" alt="Projects" />
 </a>
 
-<img src="./assets/activity.svg?v=202612171053" width="100%" alt="Contribution activity" />
+<img src="./assets/activity.svg?v=202612171710" width="100%" alt="Contribution activity" />
 
 <sub>Pixel Studio · auto-generated from live GitHub data · refreshed hourly</sub>
 
